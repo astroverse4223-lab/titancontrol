@@ -1,6 +1,7 @@
 import { BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
 import { store } from './services/store'
+import { startMetricsBroadcast, stopMetricsBroadcast } from './services/system-metrics'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -53,6 +54,14 @@ export function createMainWindow(): BrowserWindow {
   }
   mainWindow.on('maximize', sendState)
   mainWindow.on('unmaximize', sendState)
+
+  // Pause the 1 Hz system-metrics sampling loop whenever the window is not
+  // visible (minimized or hidden to tray). No point burning CPU on telemetry
+  // nobody can see; it resumes the moment the window comes back.
+  mainWindow.on('minimize', stopMetricsBroadcast)
+  mainWindow.on('hide', stopMetricsBroadcast)
+  mainWindow.on('restore', startMetricsBroadcast)
+  mainWindow.on('show', startMetricsBroadcast)
 
   // External links open in the OS browser, never inside the app.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {

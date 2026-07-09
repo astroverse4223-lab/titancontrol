@@ -12,3 +12,6 @@ prisma/dev.db
 prisma/dev.db-journal
 # Keep .env out of VCS in real deployments; included here for local dev convenience
 # .env
+
+# TS build info
+*.tsbuildinfo

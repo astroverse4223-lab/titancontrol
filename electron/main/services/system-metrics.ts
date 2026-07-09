@@ -7,6 +7,13 @@ let latest: SystemMetrics | null = null
 let timer: NodeJS.Timeout | null = null
 let staticInfo: { cpuBrand: string; cores: number; speedGHz: number; distro: string } | null = null
 
+// Disk capacity barely changes second-to-second, yet si.fsSize() shells out to
+// WMI on Windows and is one of the most expensive calls. Cache it and refresh
+// only occasionally instead of on every 1 Hz tick.
+let diskCache: { total: number; used: number } = { total: 0, used: 0 }
+let diskCacheAt = 0
+const DISK_TTL_MS = 15000
+
 async function loadStatic() {
   if (staticInfo) return staticInfo
   const [cpu, osInfo] = await Promise.all([si.cpu(), si.osInfo()])
@@ -19,19 +26,30 @@ async function loadStatic() {
   return staticInfo
 }
 
+async function getDisk(): Promise<{ total: number; used: number }> {
+  if (Date.now() - diskCacheAt < DISK_TTL_MS && diskCacheAt > 0) return diskCache
+  const fs = await si.fsSize().catch(() => [])
+  diskCache = {
+    total: fs.reduce((a, d) => a + d.size, 0),
+    used: fs.reduce((a, d) => a + d.used, 0)
+  }
+  diskCacheAt = Date.now()
+  return diskCache
+}
+
 export async function sampleMetrics(): Promise<SystemMetrics> {
   const info = await loadStatic()
-  const [load, mem, fs, net, disk] = await Promise.all([
+  const [load, mem, net, diskSize, disk] = await Promise.all([
     si.currentLoad(),
     si.mem(),
-    si.fsSize(),
     si.networkStats(),
+    getDisk(),
     // disksIO can resolve to null on Windows; normalize to a safe shape.
     si.disksIO().catch(() => null)
   ])
 
-  const totalDisk = fs.reduce((a, d) => a + d.size, 0)
-  const usedDisk = fs.reduce((a, d) => a + d.used, 0)
+  const totalDisk = diskSize.total
+  const usedDisk = diskSize.used
   const primaryNet = net[0] ?? { rx_sec: 0, tx_sec: 0, iface: 'n/a' }
 
   const metrics: SystemMetrics = {
