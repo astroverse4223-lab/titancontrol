@@ -1,0 +1,14 @@
+node_modules/
+out/
+dist/
+release/
+*.log
+# Local screen captures used during verification
+screen-*.png
+screenshot-*.png
+.DS_Store
+# Local database + generated Prisma client
+prisma/dev.db
+prisma/dev.db-journal
+# Keep .env out of VCS in real deployments; included here for local dev convenience
+# .env

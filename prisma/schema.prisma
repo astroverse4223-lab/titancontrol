@@ -1,0 +1,307 @@
+// Titan Control Center — full data model across all domains.
+// SQLite via Prisma. The running app overrides DATABASE_URL at runtime to point
+// at the per-user app data directory; .env value is used for migrate/generate.
+//
+// NOTE: SQLite does not support native enums in Prisma. Enum-like fields are
+// stored as String and constrained at the application layer via zod and the
+// union types in shared/types/models.ts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Auth & Users ─────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         String    @default("USER") // ADMIN | MODERATOR | MANAGER | USER
+  status       String    @default("ACTIVE") // ACTIVE | INACTIVE | SUSPENDED
+  avatarColor  String    @default("#22d3ee")
+  department   String?
+  phone        String?
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  ownedProjects    Project[]        @relation("ProjectOwner")
+  projectMembers   ProjectMember[]
+  assignedTasks    Task[]           @relation("TaskAssignee")
+  sentMessages     Message[]        @relation("MessageSender")
+  receivedMessages Message[]        @relation("MessageRecipient")
+  notifications    Notification[]
+  events           CalendarEvent[]
+  leads            Lead[]           @relation("LeadOwner")
+  deals            Deal[]           @relation("DealOwner")
+  activityLogs     ActivityLog[]
+  aiConversations  AiConversation[]
+}
+
+// ───────────────────────────── Projects ─────────────────────────────
+
+model Project {
+  id          String    @id @default(cuid())
+  name        String
+  description String    @default("")
+  status      String    @default("PENDING") // PENDING | IN_PROGRESS | REVIEW | COMPLETED
+  priority    String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  progress    Int       @default(0)
+  budget      Float     @default(0)
+  color       String    @default("#8b5cf6")
+  startDate   DateTime  @default(now())
+  deadline    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  ownerId String
+  owner   User   @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  members ProjectMember[]
+  tasks   Task[]
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  roleLabel String   @default("Contributor")
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+}
+
+// ───────────────────────────── Tasks (Kanban) ─────────────────────────────
+
+model Task {
+  id          String    @id @default(cuid())
+  title       String
+  description String    @default("")
+  status      String    @default("TODO") // BACKLOG | TODO | IN_PROGRESS | REVIEW | DONE
+  priority    String    @default("MEDIUM")
+  order       Int       @default(0)
+  tags        String    @default("") // comma-separated
+  notes       String    @default("")
+  dueDate     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  projectId  String?
+  project    Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  assigneeId String?
+  assignee   User?    @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+}
+
+// ───────────────────────────── CRM ─────────────────────────────
+
+model Lead {
+  id        String   @id @default(cuid())
+  name      String
+  company   String   @default("")
+  email     String   @default("")
+  phone     String   @default("")
+  source    String   @default("Web")
+  status    String   @default("NEW") // NEW | CONTACTED | QUALIFIED | CUSTOMER | LOST
+  value     Float    @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ownerId String?
+  owner   User?   @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+
+  contacts Contact[]
+  deals    Deal[]
+  notes    CrmNote[]
+}
+
+model Contact {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @default("")
+  phone     String   @default("")
+  position  String   @default("")
+  createdAt DateTime @default(now())
+
+  leadId String
+  lead   Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+}
+
+model Deal {
+  id        String    @id @default(cuid())
+  title     String
+  amount    Float     @default(0)
+  stage     String    @default("PROSPECT") // PROSPECT | PROPOSAL | NEGOTIATION | WON | LOST
+  closeDate DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  leadId  String
+  lead    Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  ownerId String?
+  owner   User?   @relation("DealOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+}
+
+model CrmNote {
+  id        String   @id @default(cuid())
+  body      String
+  createdAt DateTime @default(now())
+
+  leadId String
+  lead   Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────────── Messaging ─────────────────────────────
+
+model Message {
+  id        String   @id @default(cuid())
+  subject   String   @default("")
+  body      String
+  read      Boolean  @default(false)
+  starred   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  senderId    String
+  sender      User   @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipientId String
+  recipient   User   @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────────── Notifications ─────────────────────────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  title     String
+  body      String   @default("")
+  level     String   @default("INFO") // INFO | SUCCESS | WARNING | ERROR
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────────── Calendar ─────────────────────────────
+
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  title       String
+  description String   @default("")
+  location    String   @default("")
+  color       String   @default("#22d3ee")
+  allDay      Boolean  @default(false)
+  start       DateTime
+  end         DateTime
+  reminder    Int? // minutes before
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────────── Finance ─────────────────────────────
+
+model Transaction {
+  id        String   @id @default(cuid())
+  label     String
+  type      String // INCOME | EXPENSE
+  category  String   @default("General")
+  amount    Float
+  date      DateTime @default(now())
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model Budget {
+  id        String   @id @default(cuid())
+  category  String   @unique
+  limit     Float
+  period    String   @default("MONTHLY")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ───────────────────────────── File Manager ─────────────────────────────
+
+model FileEntry {
+  id        String   @id @default(cuid())
+  name      String
+  path      String   @default("")
+  category  String   @default("Documents")
+  mimeType  String   @default("application/octet-stream")
+  size      Int      @default(0)
+  starred   Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+// ───────────────────────────── Logs ─────────────────────────────
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     String   @default("INFO") // DEBUG | INFO | WARN | ERROR
+  source    String   @default("system")
+  message   String
+  meta      String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String   @default("")
+  detail    String   @default("")
+  createdAt DateTime @default(now())
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+// ───────────────────────────── AI Center ─────────────────────────────
+
+model AiConversation {
+  id        String   @id @default(cuid())
+  title     String   @default("New conversation")
+  provider  String   @default("ollama")
+  model     String   @default("llama3")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId   String?
+  user     User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  messages AiMessage[]
+}
+
+model AiMessage {
+  id        String   @id @default(cuid())
+  role      String // user | assistant | system
+  content   String
+  createdAt DateTime @default(now())
+
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+}
+
+model PromptTemplate {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  category  String   @default("General")
+  createdAt DateTime @default(now())
+}
+
+// ───────────────────────────── Settings (key/value) ─────────────────────────────
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
